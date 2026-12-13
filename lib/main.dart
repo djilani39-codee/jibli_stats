@@ -453,6 +453,8 @@ class _JibliDashboardState extends State<JibliDashboard> {
 
     int lateCount = 0, midCount = 0, fastCount = 0;
     for (var o in orders) {
+      final sid = int.tryParse('${o['status_id']}') ?? 0;
+      if (sid == 6 || sid == 7) continue; // الملغاة لا تُحسب في ألوان التأخير
       final m = (o['delay_min'] is int) ? o['delay_min'] : int.tryParse('${o['delay_min']}') ?? 0;
       if (m > 45) {
         lateCount++;
@@ -564,23 +566,27 @@ class _JibliDashboardState extends State<JibliDashboard> {
                     ...orders.map((o) {
                       final int m = (o['delay_min'] is int) ? o['delay_min'] : int.tryParse('${o['delay_min']}') ?? 0;
                       final bool delivered = '${o['is_delivered']}' == '1';
+                      final int sid = int.tryParse('${o['status_id']}') ?? 0;
+                      final bool cancelled = sid == 6 || sid == 7;
+                      final Color rowBg = cancelled ? const Color(0xFFF5F5F5) : _delayBg(m);
+                      final Color rowFg = cancelled ? Colors.grey.shade600 : _delayFg(m);
                       return Container(
-                        color: _delayBg(m),
+                        color: rowBg,
                         child: Row(
                           children: [
-                            cell("#${o['order_id'] ?? '-'}", wId, bold: true, color: Colors.blueGrey.shade800),
-                            cell(o['market_name']?.toString() ?? '—', wMarket, align: TextAlign.right),
-                            cell(o['customer_name']?.toString() ?? '—', wCustomer, align: TextAlign.right),
-                            cell(o['driver_name']?.toString() ?? '—', wDriver, align: TextAlign.right),
-                            cell(o['ordered_at']?.toString() ?? '-', wTime),
-                            cell(o['confirmed_at']?.toString() ?? '-', wTime),
-                            cell(o['taken_at']?.toString() ?? '-', wTime),
-                            cell(o['delivered_at']?.toString() ?? '-', wTime),
+                            cell("#${o['order_id'] ?? '-'}", wId, bold: true, color: cancelled ? Colors.grey.shade700 : Colors.blueGrey.shade800),
+                            cell(o['market_name']?.toString() ?? '—', wMarket, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(o['customer_name']?.toString() ?? '—', wCustomer, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(o['driver_name']?.toString() ?? '—', wDriver, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(o['ordered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(o['confirmed_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(o['taken_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(o['delivered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
                             cell(
-                              delivered ? "$m د" : "$m د ⏳",
+                              cancelled ? "ملغى" : (delivered ? "$m د" : "$m د ⏳"),
                               wDelay,
                               bold: true,
-                              color: _delayFg(m),
+                              color: rowFg,
                             ),
                           ],
                         ),
