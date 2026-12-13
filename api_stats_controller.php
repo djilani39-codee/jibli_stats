@@ -101,6 +101,7 @@ class StatsController extends Controller
                     'u.name as customer_name',
                     'u.phone as customer_phone',
                     'd.name as driver_name',
+                    'd.phone as driver_phone',
                     'o.created_at',
                     'o.updated_at',
                     'o.taken_at',
@@ -108,7 +109,11 @@ class StatsController extends Controller
                     DB::raw("(SELECT m.name FROM product_orders po
                               JOIN products p ON p.id = po.product_id
                               JOIN markets m ON m.id = p.market_id
-                              WHERE po.order_id = o.id LIMIT 1) as market_name")
+                              WHERE po.order_id = o.id LIMIT 1) as market_name"),
+                    DB::raw("(SELECT COALESCE(NULLIF(m.phone,''), NULLIF(m.mobile,'')) FROM product_orders po
+                              JOIN products p ON p.id = po.product_id
+                              JOIN markets m ON m.id = p.market_id
+                              WHERE po.order_id = o.id LIMIT 1) as market_phone")
                 )
                 ->limit(300)
                 ->get()
@@ -128,9 +133,11 @@ class StatsController extends Controller
                     return [
                         'order_id'      => $o->order_id,
                         'market_name'   => $o->market_name,
+                        'market_phone'  => $o->market_phone,
                         'customer_name' => $o->customer_name,
                         'customer_phone'=> $o->customer_phone,
                         'driver_name'   => $o->driver_name,
+                        'driver_phone'  => $o->driver_phone,
                         'status_id'     => (int) $o->order_status_id,
                         'status_name'   => $o->status_name,
                         'ordered_at'    => $created->format('H:i'),

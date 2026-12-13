@@ -10,6 +10,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:excel/excel.dart' hide Border;
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 void main() => runApp(
   const MaterialApp(debugShowCheckedModeBanner: false, home: JibliDashboard()),
@@ -447,6 +448,27 @@ class _JibliDashboardState extends State<JibliDashboard> {
     return const Color(0xFF2E7D32);
   }
 
+  // الاتصال الهاتفي من التطبيق
+  Future<void> _callNumber(String? phone, String who) async {
+    final raw = (phone ?? '').trim();
+    if (raw.isEmpty) {
+      _toast('لا يوجد رقم هاتف مسجّل لـ $who', Colors.orange.shade800);
+      return;
+    }
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleaned.isEmpty) {
+      _toast('رقم غير صالح', Colors.orange.shade800);
+      return;
+    }
+    try {
+      final ok = await launchUrl(Uri(scheme: 'tel', path: cleaned));
+      if (!ok) _toast('تعذر فتح تطبيق الاتصال', Colors.red.shade700);
+    } catch (e) {
+      debugPrint("Call Error: $e");
+      _toast('تعذر فتح تطبيق الاتصال', Colors.red.shade700);
+    }
+  }
+
   Widget _buildTodayOrders() {
     if (data == null || data!['today_orders'] == null) return const SizedBox();
     List orders = data!['today_orders'];
@@ -472,22 +494,25 @@ class _JibliDashboardState extends State<JibliDashboard> {
     const double wTime = 50;
     const double wDelay = 62;
 
-    Widget cell(String txt, double w, {bool bold = false, Color? color, TextAlign align = TextAlign.center}) {
+    Widget cell(String txt, double w, {bool bold = false, Color? color, TextAlign align = TextAlign.center, VoidCallback? onTap}) {
+      final text = Text(
+        txt,
+        textAlign: align,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: GoogleFonts.cairo(
+          fontSize: 10.5,
+          fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+          color: color,
+          decoration: onTap != null ? TextDecoration.underline : null,
+          decorationColor: color,
+        ),
+      );
       return SizedBox(
         width: w,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
-          child: Text(
-            txt,
-            textAlign: align,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.cairo(
-              fontSize: 10.5,
-              fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-              color: color,
-            ),
-          ),
+          child: onTap != null ? InkWell(onTap: onTap, child: text) : text,
         ),
       );
     }
@@ -575,9 +600,21 @@ class _JibliDashboardState extends State<JibliDashboard> {
                         child: Row(
                           children: [
                             cell("#${o['order_id'] ?? '-'}", wId, bold: true, color: cancelled ? Colors.grey.shade700 : Colors.blueGrey.shade800),
-                            cell(o['market_name']?.toString() ?? '—', wMarket, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(
+                              o['market_name']?.toString() ?? '—',
+                              wMarket,
+                              align: TextAlign.right,
+                              color: cancelled ? Colors.grey.shade600 : const Color(0xFF1565C0),
+                              onTap: () => _callNumber(o['market_phone']?.toString(), o['market_name']?.toString() ?? 'المطعم'),
+                            ),
                             cell(o['customer_name']?.toString() ?? '—', wCustomer, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
-                            cell(o['driver_name']?.toString() ?? '—', wDriver, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(
+                              o['driver_name']?.toString() ?? '—',
+                              wDriver,
+                              align: TextAlign.right,
+                              color: cancelled ? Colors.grey.shade600 : const Color(0xFF2E7D32),
+                              onTap: () => _callNumber(o['driver_phone']?.toString(), o['driver_name']?.toString() ?? 'السائق'),
+                            ),
                             cell(o['ordered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
                             cell(o['confirmed_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
                             cell(o['taken_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
