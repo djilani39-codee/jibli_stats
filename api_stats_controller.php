@@ -106,6 +106,7 @@ class StatsController extends Controller
                     'o.updated_at',
                     'o.taken_at',
                     'o.delivered_at',
+                    'o.confirmed_at',
                     DB::raw("(SELECT m.name FROM product_orders po
                               JOIN products p ON p.id = po.product_id
                               JOIN markets m ON m.id = p.market_id
@@ -136,7 +137,23 @@ class StatsController extends Controller
                 }
             }
 
-            $todayOrders = $todayRaw->map(function ($o) use ($tz, $itemsByOrder) {
+            // تاريخ تغييرات الحالة (وقت الإنشاء الحقيقي + وقت التأكيد الحقيقي)
+            $histByOrder = [];
+            if (!empty($orderIds)) {
+                $histRows = DB::table('order_status_history')
+                    ->whereIn('order_id', $orderIds)
+                    ->orderBy('changed_at')
+                    ->get();
+                foreach ($histRows as $h) {
+                    $histByOrder[$h->order_id][] = [
+                        'old' => $h->old_status,
+                        'new' => (int) $h->new_status,
+                        'at'  => (int) $h->changed_at,
+                    ];
+                }
+            }
+
+            $todayOrders = $todayRaw->map(function ($o) use ($tz, $itemsByOrder, $histByOrder) {
                     $created = Carbon::parse($o->created_at, $tz);
                     $confirmed = $o->updated_at ? Carbon::parse($o->updated_at, $tz) : null;
                     $taken = $o->taken_at ? Carbon::createFromTimestamp((int) $o->taken_at, $tz) : null;
@@ -155,6 +172,25 @@ class StatsController extends Controller
                         $itemsTotal += ((float) $it['price']) * ((int) $it['qty']);
                     }
 
+                    // وقت الإنشاء والتأكيد الحقيقيان من سجل الحالات
+                    $createdEpoch = null;
+                    $confirmedEpoch = null;
+                    foreach (($histByOrder[$o->order_id] ?? []) as $h) {
+                        if ($h['old'] === null && $createdEpoch === null) {
+                            $createdEpoch = $h['at'];
+                        }
+                        if ($confirmedEpoch === null && in_array($h['new'], [2, 3, 4, 5], true)) {
+                            $confirmedEpoch = $h['at'];
+                        }
+                    }
+                    if ($confirmedEpoch === null && !empty($o->confirmed_at)) {
+                        $confirmedEpoch = (int) $o->confirmed_at;
+                    }
+                    $confirmedReal = $confirmedEpoch ? Carbon::createFromTimestamp($confirmedEpoch, $tz) : null;
+                    $confirmMin = ($confirmedEpoch && $createdEpoch)
+                        ? (int) round(($confirmedEpoch - $createdEpoch) / 60)
+                        : null;
+
                     return [
                         'order_id'      => $o->order_id,
                         'market_name'   => $o->market_name,
@@ -166,7 +202,8 @@ class StatsController extends Controller
                         'status_id'     => (int) $o->order_status_id,
                         'status_name'   => $o->status_name,
                         'ordered_at'    => $created->format('H:i'),
-                        'confirmed_at'  => $confirmed ? $confirmed->format('H:i') : null,
+                        'confirmed_at'  => $confirmedReal ? $confirmedReal->format('H:i') : null,
+                        'confirm_min'   => $confirmMin,
                         'taken_at'      => $taken ? $taken->format('H:i') : null,
                         'delivered_at'  => $delivered ? $delivered->format('H:i') : null,
                         'delay_min'     => $delayMin,

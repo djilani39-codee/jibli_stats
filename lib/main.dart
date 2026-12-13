@@ -448,6 +448,13 @@ class _JibliDashboardState extends State<JibliDashboard> {
     return const Color(0xFF2E7D32);
   }
 
+  // ألوان مدة التأكيد: ≤5 أخضر · 6-15 برتقالي · >15 أحمر
+  Color _confirmFg(int m) {
+    if (m > 15) return const Color(0xFFC62828);
+    if (m > 5) return const Color(0xFFE65100);
+    return const Color(0xFF2E7D32);
+  }
+
   // الاتصال الهاتفي من التطبيق
   Future<void> _callNumber(String? phone, String who) async {
     final raw = (phone ?? '').trim();
@@ -709,11 +716,26 @@ class _JibliDashboardState extends State<JibliDashboard> {
       }
     }
 
+    double? avgConfirm;
+    {
+      final vals = <int>[];
+      for (var o in orders) {
+        final sid = int.tryParse('${o['status_id']}') ?? 0;
+        if (sid == 6 || sid == 7) continue;
+        final cm = o['confirm_min'];
+        if (cm != null) vals.add(int.tryParse('$cm') ?? 0);
+      }
+      if (vals.isNotEmpty) {
+        avgConfirm = vals.reduce((a, b) => a + b) / vals.length;
+      }
+    }
+
     const double wId = 52;
     const double wMarket = 105;
     const double wCustomer = 85;
     const double wDriver = 85;
     const double wTime = 50;
+    const double wConfirm = 58;
     const double wDelay = 62;
 
     Widget cell(String txt, double w, {bool bold = false, Color? color, TextAlign align = TextAlign.center, VoidCallback? onTap}) {
@@ -768,13 +790,15 @@ class _JibliDashboardState extends State<JibliDashboard> {
           ),
           const SizedBox(height: 8),
           // ملخص سريع للألوان
-          Row(
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
               _legendChip("${fastCount} أقل من 30د", const Color(0xFF2E7D32), const Color(0xFFE8F5E9)),
-              const SizedBox(width: 6),
               _legendChip("${midCount} بين 30-45د", const Color(0xFFE65100), const Color(0xFFFFF3E0)),
-              const SizedBox(width: 6),
               _legendChip("${lateCount} فوق 45د", const Color(0xFFC62828), const Color(0xFFFFEBEE)),
+              if (avgConfirm != null)
+                _legendChip("متوسط التأكيد ${avgConfirm.toStringAsFixed(0)}د", const Color(0xFF1565C0), const Color(0xFFE3F2FD)),
             ],
           ),
           const SizedBox(height: 10),
@@ -804,6 +828,7 @@ class _JibliDashboardState extends State<JibliDashboard> {
                         headCell("السائق", wDriver),
                         headCell("الطلب", wTime),
                         headCell("التأكيد", wTime),
+                        headCell("مدة التأكيد", wConfirm),
                         headCell("الحجز", wTime),
                         headCell("التوصيل", wTime),
                         headCell("التأخير", wDelay),
@@ -844,7 +869,15 @@ class _JibliDashboardState extends State<JibliDashboard> {
                               onTap: () => _callNumber(o['driver_phone']?.toString(), o['driver_name']?.toString() ?? 'السائق'),
                             ),
                             cell(o['ordered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
-                            cell(o['confirmed_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(o['confirmed_at']?.toString() ?? '—', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                            cell(
+                              (o['confirm_min'] == null) ? '—' : "${o['confirm_min']} د",
+                              wConfirm,
+                              bold: true,
+                              color: cancelled
+                                  ? Colors.grey.shade600
+                                  : (o['confirm_min'] == null ? Colors.grey.shade500 : _confirmFg(int.tryParse('${o['confirm_min']}') ?? 0)),
+                            ),
                             cell(o['taken_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
                             cell(o['delivered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
                             cell(
