@@ -86,8 +86,8 @@ class StatsController extends Controller
                     ];
                 });
 
-            // 5. طلبات اليوم: تفاصيل كاملة (المطعم، الزبون، السائق، الأوقات، مدة التأخير)
-            $todayOrders = DB::table('orders as o')
+            // 5. طلبات اليوم: تفاصيل كاملة (المطعم، الزبون، السائق، الأوقات، مدة التأخير، البنود)
+            $todayRaw = DB::table('orders as o')
                 ->leftJoin('users as u', 'u.id', '=', 'o.user_id')
                 ->leftJoin('users as d', 'd.id', '=', 'o.driver_id')
                 ->leftJoin('order_statuses as os', 'os.id', '=', 'o.order_status_id')
@@ -116,8 +116,27 @@ class StatsController extends Controller
                               WHERE po.order_id = o.id LIMIT 1) as market_phone")
                 )
                 ->limit(300)
-                ->get()
-                ->map(function ($o) use ($tz) {
+                ->get();
+
+            // بنود كل طلب (اسم المنتج، الكمية، السعر) + مجموع المنتجات
+            $itemsByOrder = [];
+            $orderIds = $todayRaw->pluck('order_id')->all();
+            if (!empty($orderIds)) {
+                $itemRows = DB::table('product_orders as po')
+                    ->leftJoin('products as p', 'p.id', '=', 'po.product_id')
+                    ->whereIn('po.order_id', $orderIds)
+                    ->select('po.order_id', 'p.name as product_name', 'po.price', 'po.quantity')
+                    ->get();
+                foreach ($itemRows as $ir) {
+                    $itemsByOrder[$ir->order_id][] = [
+                        'name'  => $ir->product_name,
+                        'qty'   => (int) $ir->quantity,
+                        'price' => (float) $ir->price,
+                    ];
+                }
+            }
+
+            $todayOrders = $todayRaw->map(function ($o) use ($tz, $itemsByOrder) {
                     $created = Carbon::parse($o->created_at, $tz);
                     $confirmed = $o->updated_at ? Carbon::parse($o->updated_at, $tz) : null;
                     $taken = $o->taken_at ? Carbon::createFromTimestamp((int) $o->taken_at, $tz) : null;
@@ -128,6 +147,12 @@ class StatsController extends Controller
                         $delayMin = (int) $created->diffInMinutes($delivered);
                     } else {
                         $delayMin = (int) $created->diffInMinutes(Carbon::now($tz));
+                    }
+
+                    $items = $itemsByOrder[$o->order_id] ?? [];
+                    $itemsTotal = 0.0;
+                    foreach ($items as $it) {
+                        $itemsTotal += ((float) $it['price']) * ((int) $it['qty']);
                     }
 
                     return [
@@ -146,6 +171,9 @@ class StatsController extends Controller
                         'delivered_at'  => $delivered ? $delivered->format('H:i') : null,
                         'delay_min'     => $delayMin,
                         'is_delivered'  => $delivered ? 1 : 0,
+                        'order_date'    => $created->format('Y-m-d'),
+                        'items'         => $items,
+                        'items_total'   => round($itemsTotal, 2),
                     ];
                 });
 

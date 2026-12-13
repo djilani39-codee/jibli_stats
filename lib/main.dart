@@ -469,6 +469,228 @@ class _JibliDashboardState extends State<JibliDashboard> {
     }
   }
 
+  // تجهيز الرقم للصيغة الدولية (213...)
+  String _intlPhone(String? phone) {
+    var d = (phone ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+    if (d.isEmpty) return '';
+    while (d.startsWith('0')) {
+      d = d.substring(1);
+    }
+    if (d.startsWith('213')) return d;
+    if (d.length == 9) return '213$d';
+    return d;
+  }
+
+  String _money(Object? v) {
+    final n = _toDouble(v);
+    if (n == n.roundToDouble()) return n.toStringAsFixed(0);
+    return n.toStringAsFixed(2);
+  }
+
+  static const List<String> _arDays = [
+    'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'
+  ];
+  static const List<String> _arMonths = [
+    'جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان',
+    'جويلية', 'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
+  ];
+
+  String _orderDateLabel(Map o) {
+    DateTime? d;
+    final raw = o['order_date']?.toString();
+    if (raw != null && raw.isNotEmpty) d = DateTime.tryParse(raw);
+    d ??= DateTime.now();
+    final day = _arDays[(d.weekday - 1).clamp(0, 6)];
+    final month = _arMonths[(d.month - 1).clamp(0, 11)];
+    final time = o['ordered_at']?.toString() ?? '';
+    return "$day ${d.day} $month $time".trim();
+  }
+
+  String _orderDmy(Map o) {
+    final raw = o['order_date']?.toString();
+    final d = (raw != null && raw.isNotEmpty ? DateTime.tryParse(raw) : null) ?? DateTime.now();
+    final dd = d.day.toString().padLeft(2, '0');
+    final mm = d.month.toString().padLeft(2, '0');
+    return "$dd/$mm/${d.year}";
+  }
+
+  // نص رسالة الطلب للمطعم (نفس صيغة واتساب)
+  String buildOrderMessage(Map o) {
+    final sb = StringBuffer();
+    sb.writeln("رقم  الطلب: #${o['order_id'] ?? '-'}");
+    sb.writeln(_orderDateLabel(o));
+    sb.writeln("تاريخ التسليم: ${_orderDmy(o)}");
+    sb.writeln("-----------------------");
+    sb.writeln("اسم التاجر:  ${o['market_name'] ?? '-'}");
+    sb.writeln("-----------------------");
+    final items = o['items'];
+    if (items is List && items.isNotEmpty) {
+      for (var it in items) {
+        final qty = int.tryParse('${it['qty']}') ?? 1;
+        final name = it['name']?.toString() ?? '-';
+        final price = _money(it['price']);
+        sb.writeln("*$qty* × *$name* : *$price* دج");
+      }
+    } else {
+      sb.writeln("(لا توجد تفاصيل بنود)");
+    }
+    sb.writeln("-----------------------");
+    sb.writeln("المجموع: *${_money(o['items_total'])}* دج");
+    return sb.toString().trimRight();
+  }
+
+  // فتح واتساب المطعم بالرسالة جاهزة
+  Future<void> _sendWhatsApp(Map o) async {
+    final phone = _intlPhone(o['market_phone']?.toString());
+    final msg = buildOrderMessage(o);
+    if (phone.isEmpty) {
+      _toast('لا يوجد رقم هاتف مسجّل لـ ${o['market_name'] ?? 'المطعم'}', Colors.orange.shade800);
+      return;
+    }
+    final uri = Uri.parse("https://wa.me/$phone?text=${Uri.encodeComponent(msg)}");
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok) _toast('تعذر فتح واتساب', Colors.red.shade700);
+    } catch (e) {
+      debugPrint("WhatsApp Error: $e");
+      _toast('تعذر فتح واتساب', Colors.red.shade700);
+    }
+  }
+
+  Future<void> _copyOrderMessage(Map o) async {
+    await Clipboard.setData(ClipboardData(text: buildOrderMessage(o)));
+    _toast('تم نسخ نص الطلب', Colors.green.shade700);
+  }
+
+  // نافذة تفاصيل الطلب + أزرار الإرسال
+  void _showOrderActions(Map o) {
+    final items = (o['items'] is List) ? o['items'] as List : const [];
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 16,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      "طلب #${o['order_id'] ?? '-'} — ${o['market_name'] ?? ''}",
+                      style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 14),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              ...items.map((it) {
+                final qty = int.tryParse('${it['qty']}') ?? 1;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          "${it['name'] ?? '-'}",
+                          style: GoogleFonts.cairo(fontSize: 12.5),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Text(
+                        "$qty × ${_money(it['price'])} دج",
+                        style: GoogleFonts.cairo(fontSize: 12.5, color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+              const Divider(),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text("المجموع", style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 13)),
+                  ),
+                  Text(
+                    "${_money(o['items_total'])} دج",
+                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 14, color: const Color(0xFF2E7D32)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF25D366),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _sendWhatsApp(o);
+                },
+                icon: const Icon(Icons.chat, size: 18),
+                label: Text("إرسال للمطعم واتساب", style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 13)),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _copyOrderMessage(o);
+                      },
+                      icon: const Icon(Icons.copy, size: 17),
+                      label: Text("نسخ النص", style: GoogleFonts.cairo(fontSize: 12.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _callNumber(o['market_phone']?.toString(), o['market_name']?.toString() ?? 'المطعم');
+                      },
+                      icon: const Icon(Icons.call, size: 17),
+                      label: Text("اتصال", style: GoogleFonts.cairo(fontSize: 12.5)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildTodayOrders() {
     if (data == null || data!['today_orders'] == null) return const SizedBox();
     List orders = data!['today_orders'];
@@ -599,7 +821,13 @@ class _JibliDashboardState extends State<JibliDashboard> {
                         color: rowBg,
                         child: Row(
                           children: [
-                            cell("#${o['order_id'] ?? '-'}", wId, bold: true, color: cancelled ? Colors.grey.shade700 : Colors.blueGrey.shade800),
+                            cell(
+                              "#${o['order_id'] ?? '-'}",
+                              wId,
+                              bold: true,
+                              color: cancelled ? Colors.grey.shade700 : Colors.blueGrey.shade800,
+                              onTap: () => _showOrderActions(Map<String, dynamic>.from(o as Map)),
+                            ),
                             cell(
                               o['market_name']?.toString() ?? '—',
                               wMarket,
@@ -633,7 +861,8 @@ class _JibliDashboardState extends State<JibliDashboard> {
                     Align(
                       alignment: Alignment.centerRight,
                       child: Text(
-                        "⏳ = لم يُوصَّل بعد (المدة محسوبة حتى الآن)",
+                        "⏳ = لم يُوصَّل بعد (المدة محسوبة حتى الآن)\nاضغط رقم الطلب لإرساله للمطعم عبر واتساب",
+                        textAlign: TextAlign.right,
                         style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey),
                       ),
                     ),
