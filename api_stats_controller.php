@@ -86,26 +86,59 @@ class StatsController extends Controller
                     ];
                 });
 
-            // 5. طلبات اليوم (رقم الطلب، الزبون، السائق، وقت الحجز)
+            // 5. طلبات اليوم: تفاصيل كاملة (المطعم، الزبون، السائق، الأوقات، مدة التأخير)
             $todayOrders = DB::table('orders as o')
                 ->leftJoin('users as u', 'u.id', '=', 'o.user_id')
                 ->leftJoin('users as d', 'd.id', '=', 'o.driver_id')
+                ->leftJoin('order_statuses as os', 'os.id', '=', 'o.order_status_id')
+                ->leftJoin('delivery_addresses as da', 'da.id', '=', 'o.delivery_address_id')
                 ->whereBetween('o.created_at', [Carbon::today($tz)->startOfDay(), Carbon::today($tz)->endOfDay()])
                 ->orderBy('o.id', 'desc')
                 ->select(
                     'o.id as order_id',
+                    'o.order_status_id',
+                    'os.status as status_name',
                     'u.name as customer_name',
+                    'u.phone as customer_phone',
                     'd.name as driver_name',
-                    'o.created_at'
+                    'o.created_at',
+                    'o.updated_at',
+                    'o.taken_at',
+                    'o.delivered_at',
+                    DB::raw("(SELECT m.name FROM product_orders po
+                              JOIN products p ON p.id = po.product_id
+                              JOIN markets m ON m.id = p.market_id
+                              WHERE po.order_id = o.id LIMIT 1) as market_name")
                 )
                 ->limit(300)
                 ->get()
                 ->map(function ($o) use ($tz) {
+                    $created = Carbon::parse($o->created_at, $tz);
+                    $confirmed = $o->updated_at ? Carbon::parse($o->updated_at, $tz) : null;
+                    $taken = $o->taken_at ? Carbon::createFromTimestamp((int) $o->taken_at, $tz) : null;
+                    $delivered = $o->delivered_at ? Carbon::createFromTimestamp((int) $o->delivered_at, $tz) : null;
+
+                    // مدة التأخير بالدقائق: من الطلب حتى التوصيل (أو حتى الآن إن لم يُوصَّل)
+                    if ($delivered) {
+                        $delayMin = (int) $created->diffInMinutes($delivered);
+                    } else {
+                        $delayMin = (int) $created->diffInMinutes(Carbon::now($tz));
+                    }
+
                     return [
-                        'order_id' => $o->order_id,
+                        'order_id'      => $o->order_id,
+                        'market_name'   => $o->market_name,
                         'customer_name' => $o->customer_name,
-                        'driver_name' => $o->driver_name,
-                        'booked_at' => Carbon::parse($o->created_at)->setTimezone($tz)->format('H:i'),
+                        'customer_phone'=> $o->customer_phone,
+                        'driver_name'   => $o->driver_name,
+                        'status_id'     => (int) $o->order_status_id,
+                        'status_name'   => $o->status_name,
+                        'ordered_at'    => $created->format('H:i'),
+                        'confirmed_at'  => $confirmed ? $confirmed->format('H:i') : null,
+                        'taken_at'      => $taken ? $taken->format('H:i') : null,
+                        'delivered_at'  => $delivered ? $delivered->format('H:i') : null,
+                        'delay_min'     => $delayMin,
+                        'is_delivered'  => $delivered ? 1 : 0,
                     ];
                 });
 

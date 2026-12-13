@@ -434,9 +434,63 @@ class _JibliDashboardState extends State<JibliDashboard> {
   );
 
   // قسم طلبات اليوم: رقم الطلب، الزبون، السائق، وقت الحجز
+  // ألوان حسب مدة التأخير
+  Color _delayBg(int m) {
+    if (m > 45) return const Color(0xFFFFEBEE); // أحمر
+    if (m >= 30) return const Color(0xFFFFF3E0); // برتقالي
+    return const Color(0xFFE8F5E9); // أخضر
+  }
+
+  Color _delayFg(int m) {
+    if (m > 45) return const Color(0xFFC62828);
+    if (m >= 30) return const Color(0xFFE65100);
+    return const Color(0xFF2E7D32);
+  }
+
   Widget _buildTodayOrders() {
     if (data == null || data!['today_orders'] == null) return const SizedBox();
     List orders = data!['today_orders'];
+
+    int lateCount = 0, midCount = 0, fastCount = 0;
+    for (var o in orders) {
+      final m = (o['delay_min'] is int) ? o['delay_min'] : int.tryParse('${o['delay_min']}') ?? 0;
+      if (m > 45) {
+        lateCount++;
+      } else if (m >= 30) {
+        midCount++;
+      } else {
+        fastCount++;
+      }
+    }
+
+    const double wId = 52;
+    const double wMarket = 105;
+    const double wCustomer = 85;
+    const double wDriver = 85;
+    const double wTime = 50;
+    const double wDelay = 62;
+
+    Widget cell(String txt, double w, {bool bold = false, Color? color, TextAlign align = TextAlign.center}) {
+      return SizedBox(
+        width: w,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
+          child: Text(
+            txt,
+            textAlign: align,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.cairo(
+              fontSize: 10.5,
+              fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+              color: color,
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget headCell(String txt, double w) => cell(txt, w, bold: true, color: Colors.blueGrey.shade700);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 10),
@@ -449,9 +503,30 @@ class _JibliDashboardState extends State<JibliDashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            "طلبات اليوم",
-            style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 15),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  "طلبات اليوم",
+                  style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+              ),
+              Text(
+                "(${orders.length} طلب)",
+                style: GoogleFonts.cairo(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // ملخص سريع للألوان
+          Row(
+            children: [
+              _legendChip("${fastCount} أقل من 30د", const Color(0xFF2E7D32), const Color(0xFFE8F5E9)),
+              const SizedBox(width: 6),
+              _legendChip("${midCount} بين 30-45د", const Color(0xFFE65100), const Color(0xFFFFF3E0)),
+              const SizedBox(width: 6),
+              _legendChip("${lateCount} فوق 45د", const Color(0xFFC62828), const Color(0xFFFFEBEE)),
+            ],
           ),
           const SizedBox(height: 10),
           if (orders.isEmpty)
@@ -464,67 +539,77 @@ class _JibliDashboardState extends State<JibliDashboard> {
                 ),
               ),
             )
-          else ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Text("رقم الطلب", style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 11)),
-                ),
-                Expanded(
-                  child: Text("الزبون", style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 11)),
-                ),
-                Expanded(
-                  child: Text("السائق", style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 11)),
-                ),
-                Expanded(
-                  child: Text("وقت الحجز", style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 11)),
-                ),
-              ],
-            ),
-            const Divider(),
-            ...orders.map((o) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
+          else
+            Scrollbar(
+              thumbVisibility: true,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Column(
                   children: [
-                    Expanded(
-                      child: Text(
-                        "#${o['order_id'] ?? '-'}",
-                        style: GoogleFonts.cairo(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.orange.shade800,
+                    // رأس الجدول
+                    Row(
+                      children: [
+                        headCell("الطلب", wId),
+                        headCell("المطعم", wMarket),
+                        headCell("الزبون", wCustomer),
+                        headCell("السائق", wDriver),
+                        headCell("الطلب", wTime),
+                        headCell("التأكيد", wTime),
+                        headCell("الحجز", wTime),
+                        headCell("التوصيل", wTime),
+                        headCell("التأخير", wDelay),
+                      ],
+                    ),
+                    const Divider(height: 8),
+                    ...orders.map((o) {
+                      final int m = (o['delay_min'] is int) ? o['delay_min'] : int.tryParse('${o['delay_min']}') ?? 0;
+                      final bool delivered = '${o['is_delivered']}' == '1';
+                      return Container(
+                        color: _delayBg(m),
+                        child: Row(
+                          children: [
+                            cell("#${o['order_id'] ?? '-'}", wId, bold: true, color: Colors.blueGrey.shade800),
+                            cell(o['market_name']?.toString() ?? '—', wMarket, align: TextAlign.right),
+                            cell(o['customer_name']?.toString() ?? '—', wCustomer, align: TextAlign.right),
+                            cell(o['driver_name']?.toString() ?? '—', wDriver, align: TextAlign.right),
+                            cell(o['ordered_at']?.toString() ?? '-', wTime),
+                            cell(o['confirmed_at']?.toString() ?? '-', wTime),
+                            cell(o['taken_at']?.toString() ?? '-', wTime),
+                            cell(o['delivered_at']?.toString() ?? '-', wTime),
+                            cell(
+                              delivered ? "$m د" : "$m د ⏳",
+                              wDelay,
+                              bold: true,
+                              color: _delayFg(m),
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                    Expanded(
+                      );
+                    }).toList(),
+                    const Divider(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
                       child: Text(
-                        o['customer_name']?.toString() ?? '-',
-                        style: GoogleFonts.cairo(fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        o['driver_name']?.toString() ?? '—',
-                        style: GoogleFonts.cairo(fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        o['booked_at']?.toString() ?? '-',
-                        style: GoogleFonts.cairo(fontSize: 12),
+                        "⏳ = لم يُوصَّل بعد (المدة محسوبة حتى الآن)",
+                        style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey),
                       ),
                     ),
                   ],
                 ),
-              );
-            }).toList(),
-          ],
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  Widget _legendChip(String txt, Color fg, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+      child: Text(
+        txt,
+        style: GoogleFonts.cairo(fontSize: 10, fontWeight: FontWeight.bold, color: fg),
       ),
     );
   }
