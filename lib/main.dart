@@ -23,7 +23,7 @@ class JibliDashboard extends StatefulWidget {
   State<JibliDashboard> createState() => _JibliDashboardState();
 }
 
-class _JibliDashboardState extends State<JibliDashboard> {
+class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProviderStateMixin {
   Map<String, dynamic>? data;
   Map<String, dynamic>? debts; // حسابات المطاعم (ديون المحلات)
   Map<int, int> debtsByUser = {}; // إجمالي الدين غير المسدد لكل موزع
@@ -31,6 +31,8 @@ class _JibliDashboardState extends State<JibliDashboard> {
   int grandDebt = 0;
   String selectedPeriod = 'today';
   bool isLoading = true;
+  bool _onlyUnbooked = false;
+  late final AnimationController _pulse;
 
   // تحويل القيم بأمان لمنع أخطاء النوع (Double/Int)
   double _toDouble(dynamic v) {
@@ -113,9 +115,21 @@ class _JibliDashboardState extends State<JibliDashboard> {
   @override
   void initState() {
     super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+      lowerBound: 0.0,
+      upperBound: 1.0,
+    )..repeat(reverse: true);
     fetchData('today');
     fetchDebts();
     fetchDriverDebts();
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
   }
 
   @override
@@ -730,6 +744,33 @@ class _JibliDashboardState extends State<JibliDashboard> {
       }
     }
 
+    bool isUnbooked(dynamic o) {
+      final taken = o['taken_at']?.toString();
+      final sid = int.tryParse('${o['status_id']}') ?? 0;
+      final delivered = '${o['is_delivered']}' == '1';
+      return (taken == null || taken.isEmpty) && !delivered && sid != 6 && sid != 7;
+    }
+
+    int delayOf(dynamic o) => int.tryParse('${o['delay_min']}') ?? 0;
+
+    final unbookedList = orders.where(isUnbooked).toList()
+      ..sort((a, b) => delayOf(b) - delayOf(a));
+
+    List displayOrders = List.from(orders);
+    if (_onlyUnbooked) {
+      displayOrders = List.from(unbookedList);
+    } else {
+      // غير المحجوزة أولاً (الأقدم انتظاراً في الأعلى) ثم الباقي بالأحدث
+      displayOrders.sort((a, b) {
+        final ua = isUnbooked(a);
+        final ub = isUnbooked(b);
+        if (ua != ub) return ua ? -1 : 1;
+        if (ua && ub) return delayOf(b) - delayOf(a);
+        return (int.tryParse('${b['order_id']}') ?? 0) -
+            (int.tryParse('${a['order_id']}') ?? 0);
+      });
+    }
+
     const double wId = 52;
     const double wMarket = 105;
     const double wCustomer = 85;
@@ -783,12 +824,52 @@ class _JibliDashboardState extends State<JibliDashboard> {
                 ),
               ),
               Text(
-                "(${orders.length} طلب)",
+                _onlyUnbooked ? "(${displayOrders.length} غير محجوز)" : "(${displayOrders.length} طلب)",
                 style: GoogleFonts.cairo(fontSize: 12, color: Colors.grey),
               ),
             ],
           ),
           const SizedBox(height: 8),
+          // شريط تحذيري: طلبات لم يحجزها أحد
+          if (unbookedList.isNotEmpty)
+            AnimatedBuilder(
+              animation: _pulse,
+              builder: (_, __) => Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFFD32F2F), Color(0xFF8E0000)],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFD32F2F)
+                          .withOpacity(0.20 + 0.35 * _pulse.value),
+                      blurRadius: 10 + 8 * _pulse.value,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded,
+                        color: Colors.white, size: 24),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        "${unbookedList.length} طلب لم يحجزه أي موزع  •  أقدمها ينتظر ${delayOf(unbookedList.first)} دقيقة",
+                        style: GoogleFonts.cairo(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // ملخص سريع للألوان
           Wrap(
             spacing: 6,
@@ -799,15 +880,22 @@ class _JibliDashboardState extends State<JibliDashboard> {
               _legendChip("${lateCount} فوق 45د", const Color(0xFFC62828), const Color(0xFFFFEBEE)),
               if (avgConfirm != null)
                 _legendChip("متوسط التأكيد ${avgConfirm.toStringAsFixed(0)}د", const Color(0xFF1565C0), const Color(0xFFE3F2FD)),
+              _legendChip(
+                _onlyUnbooked ? "عرض الكل" : "غير المحجوزة فقط (${unbookedList.length})",
+                const Color(0xFFB71C1C),
+                _onlyUnbooked ? const Color(0xFFD32F2F) : const Color(0xFFFFEBEE),
+                onTap: () => setState(() => _onlyUnbooked = !_onlyUnbooked),
+                light: _onlyUnbooked,
+              ),
             ],
           ),
           const SizedBox(height: 10),
-          if (orders.isEmpty)
+          if (displayOrders.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Center(
                 child: Text(
-                  "لا توجد طلبات بعد اليوم",
+                  _onlyUnbooked ? "كل الطلبات محجوزة ✅" : "لا توجد طلبات بعد اليوم",
                   style: GoogleFonts.cairo(fontSize: 13, color: Colors.grey),
                 ),
               ),
@@ -835,59 +923,85 @@ class _JibliDashboardState extends State<JibliDashboard> {
                       ],
                     ),
                     const Divider(height: 8),
-                    ...orders.map((o) {
+                    ...displayOrders.map((o) {
                       final int m = (o['delay_min'] is int) ? o['delay_min'] : int.tryParse('${o['delay_min']}') ?? 0;
                       final bool delivered = '${o['is_delivered']}' == '1';
                       final int sid = int.tryParse('${o['status_id']}') ?? 0;
                       final bool cancelled = sid == 6 || sid == 7;
+                      final bool unbooked = isUnbooked(o);
                       final Color rowBg = cancelled ? const Color(0xFFF5F5F5) : _delayBg(m);
                       final Color rowFg = cancelled ? Colors.grey.shade600 : _delayFg(m);
-                      return Container(
-                        color: rowBg,
-                        child: Row(
-                          children: [
-                            cell(
-                              "#${o['order_id'] ?? '-'}",
-                              wId,
-                              bold: true,
-                              color: cancelled ? Colors.grey.shade700 : Colors.blueGrey.shade800,
-                              onTap: () => _showOrderActions(Map<String, dynamic>.from(o as Map)),
+                      return AnimatedBuilder(
+                        animation: _pulse,
+                        builder: (_, __) {
+                          final Color bg = unbooked
+                              ? Color.lerp(const Color(0xFFFFEBEE),
+                                  const Color(0xFFFFCDD2), _pulse.value)!
+                              : rowBg;
+                          return Container(
+                            decoration: BoxDecoration(
+                              color: bg,
+                              border: unbooked
+                                  ? const Border(
+                                      right: BorderSide(
+                                          color: Color(0xFFD32F2F), width: 4),
+                                      top: BorderSide(color: Color(0xFFFFCDD2)),
+                                      bottom: BorderSide(color: Color(0xFFFFCDD2)),
+                                    )
+                                  : null,
                             ),
-                            cell(
-                              o['market_name']?.toString() ?? '—',
-                              wMarket,
-                              align: TextAlign.right,
-                              color: cancelled ? Colors.grey.shade600 : const Color(0xFF1565C0),
-                              onTap: () => _callNumber(o['market_phone']?.toString(), o['market_name']?.toString() ?? 'المطعم'),
+                            child: Row(
+                              children: [
+                                cell(
+                                  "#${o['order_id'] ?? '-'}",
+                                  wId,
+                                  bold: true,
+                                  color: unbooked
+                                      ? const Color(0xFFB71C1C)
+                                      : (cancelled
+                                          ? Colors.grey.shade700
+                                          : Colors.blueGrey.shade800),
+                                  onTap: () => _showOrderActions(Map<String, dynamic>.from(o as Map)),
+                                ),
+                                cell(
+                                  o['market_name']?.toString() ?? '—',
+                                  wMarket,
+                                  align: TextAlign.right,
+                                  color: cancelled ? Colors.grey.shade600 : const Color(0xFF1565C0),
+                                  onTap: () => _callNumber(o['market_phone']?.toString(), o['market_name']?.toString() ?? 'المطعم'),
+                                ),
+                                cell(o['customer_name']?.toString() ?? '—', wCustomer, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
+                                unbooked
+                                    ? cell("⚠ لم يُحجز", wDriver, bold: true, align: TextAlign.center, color: const Color(0xFFB71C1C))
+                                    : cell(
+                                        o['driver_name']?.toString() ?? '—',
+                                        wDriver,
+                                        align: TextAlign.right,
+                                        color: cancelled ? Colors.grey.shade600 : const Color(0xFF2E7D32),
+                                        onTap: () => _callNumber(o['driver_phone']?.toString(), o['driver_name']?.toString() ?? 'السائق'),
+                                      ),
+                                cell(o['ordered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : (unbooked ? const Color(0xFFB71C1C) : null), bold: unbooked),
+                                cell(o['confirmed_at']?.toString() ?? '—', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                                cell(
+                                  (o['confirm_min'] == null) ? '—' : "${o['confirm_min']} د",
+                                  wConfirm,
+                                  bold: true,
+                                  color: cancelled
+                                      ? Colors.grey.shade600
+                                      : (o['confirm_min'] == null ? Colors.grey.shade500 : _confirmFg(int.tryParse('${o['confirm_min']}') ?? 0)),
+                                ),
+                                cell(o['taken_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                                cell(o['delivered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
+                                cell(
+                                  cancelled ? "ملغى" : (unbooked ? "⏳ $m د" : (delivered ? "$m د" : "$m د ⏳")),
+                                  wDelay,
+                                  bold: true,
+                                  color: unbooked ? const Color(0xFFB71C1C) : rowFg,
+                                ),
+                              ],
                             ),
-                            cell(o['customer_name']?.toString() ?? '—', wCustomer, align: TextAlign.right, color: cancelled ? Colors.grey.shade600 : null),
-                            cell(
-                              o['driver_name']?.toString() ?? '—',
-                              wDriver,
-                              align: TextAlign.right,
-                              color: cancelled ? Colors.grey.shade600 : const Color(0xFF2E7D32),
-                              onTap: () => _callNumber(o['driver_phone']?.toString(), o['driver_name']?.toString() ?? 'السائق'),
-                            ),
-                            cell(o['ordered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
-                            cell(o['confirmed_at']?.toString() ?? '—', wTime, color: cancelled ? Colors.grey.shade600 : null),
-                            cell(
-                              (o['confirm_min'] == null) ? '—' : "${o['confirm_min']} د",
-                              wConfirm,
-                              bold: true,
-                              color: cancelled
-                                  ? Colors.grey.shade600
-                                  : (o['confirm_min'] == null ? Colors.grey.shade500 : _confirmFg(int.tryParse('${o['confirm_min']}') ?? 0)),
-                            ),
-                            cell(o['taken_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
-                            cell(o['delivered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : null),
-                            cell(
-                              cancelled ? "ملغى" : (delivered ? "$m د" : "$m د ⏳"),
-                              wDelay,
-                              bold: true,
-                              color: rowFg,
-                            ),
-                          ],
-                        ),
+                          );
+                        },
                       );
                     }).toList(),
                     const Divider(height: 8),
@@ -908,15 +1022,21 @@ class _JibliDashboardState extends State<JibliDashboard> {
     );
   }
 
-  Widget _legendChip(String txt, Color fg, Color bg) {
-    return Container(
+  Widget _legendChip(String txt, Color fg, Color bg, {VoidCallback? onTap, bool light = false}) {
+    final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
       child: Text(
         txt,
-        style: GoogleFonts.cairo(fontSize: 10, fontWeight: FontWeight.bold, color: fg),
+        style: GoogleFonts.cairo(
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          color: light ? Colors.white : fg,
+        ),
       ),
     );
+    if (onTap == null) return chip;
+    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(20), child: chip);
   }
 
   // قسم سفلي: حسابات المطاعم (العمولات المستحقة — غير المسواة فقط مثل لوحة التحكم)
