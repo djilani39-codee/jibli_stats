@@ -153,7 +153,31 @@ class StatsController extends Controller
                 }
             }
 
-            $todayOrders = $todayRaw->map(function ($o) use ($tz, $itemsByOrder, $histByOrder) {
+            // القائمة السوداء لأرقام الزبائن (آخر 9 أرقام)
+            $blacklistKeys = [];
+            try {
+                if (\Illuminate\Support\Facades\Schema::hasTable('customer_blacklist')) {
+                    $blacklistKeys = DB::table('customer_blacklist')->pluck('phone_key')->all();
+                }
+            } catch (\Throwable $e) {
+                $blacklistKeys = [];
+            }
+
+            $phoneKey = function ($phone) {
+                $d = preg_replace('/[^0-9]/', '', (string) $phone);
+                if (strlen($d) > 9 && substr($d, 0, 3) === '213') {
+                    $d = substr($d, 3);
+                }
+                while (strlen($d) > 9 && $d[0] === '0') {
+                    $d = substr($d, 1);
+                }
+                if (strlen($d) > 9) {
+                    $d = substr($d, -9);
+                }
+                return $d;
+            };
+
+            $todayOrders = $todayRaw->map(function ($o) use ($tz, $itemsByOrder, $histByOrder, $blacklistKeys, $phoneKey) {
                     $created = Carbon::parse($o->created_at, $tz);
                     $confirmed = $o->updated_at ? Carbon::parse($o->updated_at, $tz) : null;
                     $taken = $o->taken_at ? Carbon::createFromTimestamp((int) $o->taken_at, $tz) : null;
@@ -191,12 +215,25 @@ class StatsController extends Controller
                         ? (int) round(($confirmedEpoch - $createdEpoch) / 60)
                         : null;
 
+                    // انتظار الحجز: يتوقف عند حجز الموزع أو التوصيل
+                    $takenEpoch = $o->taken_at ? (int) $o->taken_at : null;
+                    $deliveredEpoch = $o->delivered_at ? (int) $o->delivered_at : null;
+                    $waitRef = $takenEpoch ? $takenEpoch : ($deliveredEpoch ? $deliveredEpoch : time());
+                    $waitMin = (int) round(($waitRef - $created->timestamp) / 60);
+                    if ($waitMin < 0) {
+                        $waitMin = 0;
+                    }
+
+                    $custKey = $phoneKey($o->customer_phone);
+
                     return [
                         'order_id'      => $o->order_id,
                         'market_name'   => $o->market_name,
                         'market_phone'  => $o->market_phone,
                         'customer_name' => $o->customer_name,
                         'customer_phone'=> $o->customer_phone,
+                        'customer_phone_key' => $custKey,
+                        'customer_blacklisted' => ($custKey !== '' && in_array($custKey, $blacklistKeys, true)) ? 1 : 0,
                         'driver_name'   => $o->driver_name,
                         'driver_phone'  => $o->driver_phone,
                         'status_id'     => (int) $o->order_status_id,
@@ -207,7 +244,10 @@ class StatsController extends Controller
                         'taken_at'      => $taken ? $taken->format('H:i') : null,
                         'delivered_at'  => $delivered ? $delivered->format('H:i') : null,
                         'delay_min'     => $delayMin,
+                        'wait_min'      => $waitMin,
+                        'is_late_booking' => $waitMin > 20 ? 1 : 0,
                         'is_delivered'  => $delivered ? 1 : 0,
+                        'is_unbooked'   => (!$taken && !$delivered && !in_array((int) $o->order_status_id, [6, 7], true)) ? 1 : 0,
                         'order_date'    => $created->format('Y-m-d'),
                         'items'         => $items,
                         'items_total'   => round($itemsTotal, 2),
@@ -221,7 +261,8 @@ class StatsController extends Controller
                     'period_avg' => $stats['count'] > 0 ? round($stats['profit'] / $stats['count'], 2) : 0,
                     'monthly_trend' => $monthlyTrend,
                     'daily_breakdown' => $dailyBreakdown,
-                    'today_orders' => $todayOrders
+                    'today_orders' => $todayOrders,
+                    'blacklist' => array_values($blacklistKeys)
                 ]
             ]);
 
