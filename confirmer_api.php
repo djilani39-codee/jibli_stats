@@ -80,6 +80,33 @@ function jc_token_valid($token) {
     return (int) $row->user_id;
 }
 
+// Normalize a phone to its last 9 digits: 0669387819 / +213669387819 -> 669387819
+function jc_phone_key($phone) {
+    $d = preg_replace('/[^0-9]/', '', (string) $phone);
+    if ($d === '') {
+        return '';
+    }
+    if (strlen($d) > 9 && substr($d, 0, 3) === '213') {
+        $d = substr($d, 3);
+    }
+    while (strlen($d) > 9 && $d[0] === '0') {
+        $d = substr($d, 1);
+    }
+    if (strlen($d) > 9) {
+        $d = substr($d, -9);
+    }
+    return $d;
+}
+
+function jc_is_admin($userId) {
+    return DB::table('model_has_roles as mhr')
+        ->join('roles as r', 'r.id', '=', 'mhr.role_id')
+        ->where('mhr.model_id', $userId)
+        ->where('mhr.model_type', 'App\\Models\\User')
+        ->where('r.name', 'admin')
+        ->exists();
+}
+
 try {
 
     if ($action === 'login') {
@@ -199,6 +226,16 @@ try {
 
         $itemsByOrder = array();
         $histByOrder = array();
+
+        $blacklistKeys = array();
+        try {
+            if (Schema::hasTable('customer_blacklist')) {
+                $blacklistKeys = DB::table('customer_blacklist')->pluck('phone_key')->toArray();
+            }
+        } catch (\Throwable $e) {
+            $blacklistKeys = array();
+        }
+
         if (!empty($ids)) {
             $itemRows = DB::table('product_orders as po')
                 ->leftJoin('products as p', 'p.id', '=', 'po.product_id')
@@ -242,6 +279,16 @@ try {
             $takenTs = $o->taken_at ? (int) $o->taken_at : null;
             $deliveredTs = $o->delivered_at ? (int) $o->delivered_at : null;
 
+            // booking wait: freezes as soon as a driver booked it (or it was delivered)
+            $waitMin = null;
+            if ($createdTs) {
+                $waitRef = $takenTs ? $takenTs : ($deliveredTs ? $deliveredTs : time());
+                $waitMin = (int) round(($waitRef - $createdTs) / 60);
+                if ($waitMin < 0) {
+                    $waitMin = 0;
+                }
+            }
+
             $delayMin = null;
             if ($createdTs) {
                 $ref = $deliveredTs ? $deliveredTs : time();
@@ -261,12 +308,16 @@ try {
                 $total += $it['price'] * $it['qty'];
             }
 
+            $customerKey = jc_phone_key($o->customer_phone);
+
             $out[] = array(
                 'order_id'       => (int) $o->order_id,
                 'market_name'    => $o->market_name,
                 'market_phone'   => $o->market_phone,
                 'customer_name'  => $o->customer_name,
                 'customer_phone' => $o->customer_phone,
+                'customer_phone_key' => $customerKey,
+                'customer_blacklisted' => ($customerKey !== '' && in_array($customerKey, $blacklistKeys, true)) ? 1 : 0,
                 'driver_name'    => $o->driver_name,
                 'driver_phone'   => $o->driver_phone,
                 'status_id'      => (int) $o->order_status_id,
@@ -277,6 +328,8 @@ try {
                 'taken_at'       => $takenTs ? Carbon::createFromTimestamp($takenTs, $TZ)->format('H:i') : null,
                 'delivered_at'   => $deliveredTs ? Carbon::createFromTimestamp($deliveredTs, $TZ)->format('H:i') : null,
                 'delay_min'      => $delayMin,
+                'wait_min'       => $waitMin,
+                'is_late_booking' => ($waitMin !== null && $waitMin > 20) ? 1 : 0,
                 'is_delivered'   => $deliveredTs ? 1 : 0,
                 'is_unbooked'    => (!$takenTs && !$deliveredTs && !in_array((int) $o->order_status_id, array(6, 7), true)) ? 1 : 0,
                 'items'          => $items,
@@ -286,22 +339,70 @@ try {
 
         jc_json(true, array(
             'orders' => $out,
+            'blacklist' => array_values($blacklistKeys),
             'server_time' => Carbon::now($TZ)->format('H:i'),
             'date' => Carbon::today($TZ)->format('Y-m-d'),
         ));
     }
 
+    if ($action === 'blacklist_list' || $action === 'blacklist_add' || $action === 'blacklist_remove') {
+
+        if (!jc_is_admin($userId)) {
+            jc_json(false, array('message' => 'not_allowed'), 403);
+        }
+
+        if (!Schema::hasTable('customer_blacklist')) {
+            jc_json(false, array('message' => 'table_missing'), 500);
+        }
+
+        if ($action === 'blacklist_list') {
+            $rows = DB::table('customer_blacklist')
+                ->select('id', 'phone', 'phone_key', 'name', 'reason', 'orders_count', 'created_at')
+                ->orderBy('id', 'desc')
+                ->get();
+            jc_json(true, array('blacklist' => $rows));
+        }
+
+        if ($action === 'blacklist_add') {
+            $phone = isset($input['phone']) ? trim((string) $input['phone']) : '';
+            $phoneKey = jc_phone_key($phone);
+            if ($phoneKey === '' || strlen($phoneKey) < 9) {
+                jc_json(false, array('message' => 'bad_phone'), 400);
+            }
+            $exists = DB::table('customer_blacklist')->where('phone_key', $phoneKey)->exists();
+            if ($exists) {
+                jc_json(false, array('message' => 'already_exists'), 409);
+            }
+            $id = DB::table('customer_blacklist')->insertGetId(array(
+                'phone'       => $phone,
+                'phone_key'   => $phoneKey,
+                'name'        => isset($input['name']) ? substr((string) $input['name'], 0, 120) : null,
+                'reason'      => isset($input['reason']) ? substr((string) $input['reason'], 0, 191) : null,
+                'orders_count' => isset($input['orders_count']) ? (int) $input['orders_count'] : 0,
+                'created_by'  => $userId,
+                'created_at'  => Carbon::now($TZ)->format('Y-m-d H:i:s'),
+            ));
+            jc_json(true, array('id' => $id, 'phone_key' => $phoneKey));
+        }
+
+        if ($action === 'blacklist_remove') {
+            $id = isset($input['id']) ? (int) $input['id'] : 0;
+            $phoneKey = isset($input['phone']) ? jc_phone_key((string) $input['phone']) : '';
+            if ($id > 0) {
+                DB::table('customer_blacklist')->where('id', $id)->delete();
+            } elseif ($phoneKey !== '') {
+                DB::table('customer_blacklist')->where('phone_key', $phoneKey)->delete();
+            } else {
+                jc_json(false, array('message' => 'missing_fields'), 400);
+            }
+            jc_json(true, array('message' => 'deleted'));
+        }
+    }
+
     if ($action === 'create_confirmer' || $action === 'list_confirmers'
         || $action === 'reset_confirmer' || $action === 'delete_confirmer') {
 
-        $isAdmin = DB::table('model_has_roles as mhr')
-            ->join('roles as r', 'r.id', '=', 'mhr.role_id')
-            ->where('mhr.model_id', $userId)
-            ->where('mhr.model_type', 'App\\Models\\User')
-            ->where('r.name', 'admin')
-            ->exists();
-
-        if (!$isAdmin) {
+        if (!jc_is_admin($userId)) {
             jc_json(false, array('message' => 'not_allowed'), 403);
         }
 
