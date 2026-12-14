@@ -813,7 +813,7 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
     const double wId = 52;
     const double wMarket = 105;
     const double wCustomer = 85;
-    const double wDriver = 85;
+    const double wDriver = 105;
     const double wTime = 50;
     const double wConfirm = 58;
     const double wDelay = 62;
@@ -920,9 +920,9 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
               if (avgConfirm != null)
                 _legendChip("متوسط التأكيد ${avgConfirm.toStringAsFixed(0)}د", const Color(0xFF1565C0), const Color(0xFFE3F2FD)),
               if (unconfirmedCount > 0)
-                _legendChip("🟣 لم تُؤكد $unconfirmedCount", const Color(0xFF6A1B9A), const Color(0xFFF3E5F5)),
+                _legendChip("🟣 بانتظار التأكيد $unconfirmedCount", const Color(0xFF6A1B9A), const Color(0xFFF3E5F5)),
               if (lateBookedCount > 0)
-                _legendChip("⏱ تأخر الحجز $lateBookedCount", const Color(0xFFBF360C), const Color(0xFFFFE0B2)),
+                _legendChip("⏱ تأخر التوصيل $lateBookedCount", const Color(0xFFBF360C), const Color(0xFFFFE0B2)),
               if (blackCount > 0)
                 _legendChip("🚫 قائمة سوداء $blackCount", const Color(0xFFC62828), const Color(0xFFFFEBEE)),
               _legendChip(
@@ -1049,7 +1049,7 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
                                       : null,
                                 ),
                                 unconfirmed
-                                    ? cell("⏳ لم يُؤكد", wDriver,
+                                    ? cell("⏳ بانتظار التأكيد", wDriver,
                                         bold: true,
                                         align: TextAlign.center,
                                         color: const Color(0xFF6A1B9A))
@@ -1102,7 +1102,7 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
                     Align(
                       alignment: Alignment.centerRight,
                       child: Text(
-                        "⏳ = لم يُوصَّل بعد (المدة محسوبة حتى الآن)\n🟣 = طلب لم يُؤكد (بانتظار موافقة المطعم)   🔴 = مؤكد ولم يحجزه موزع\n⏱ = وقت مجمّد: تأخر الحجز (انتظار أكثر من 20 د قبل أن يحجزه الموزع)\n🚫 = زبون في القائمة السوداء (اضغط الاسم للاتصال به)\nاضغط رقم الطلب لإرساله للمطعم عبر واتساب",
+                        "⏳ = لم يُوصَّل بعد (المدة محسوبة حتى الآن)\n🟣 = بانتظار التأكيد (المطعم لم يوافق بعد، الطلب ما زال «طلب وارد»)\n🔴 = مؤكد ولم يحجزه موزع\n⏱ = وقت مجمّد: تأخر التوصيل (انتظار أكثر من 20 د قبل أن يحجزه الموزع)\n🚫 = زبون في القائمة السوداء (اضغط الاسم للاتصال به)\nاضغط رقم الطلب لإرساله للمطعم عبر واتساب",
                         textAlign: TextAlign.right,
                         style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey),
                       ),
