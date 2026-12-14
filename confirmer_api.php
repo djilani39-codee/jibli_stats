@@ -309,6 +309,8 @@ try {
             }
 
             $customerKey = jc_phone_key($o->customer_phone);
+            $statusId = (int) $o->order_status_id;
+            $isConfirmed = in_array($statusId, array(2, 3, 4, 5), true) ? 1 : 0;
 
             $out[] = array(
                 'order_id'       => (int) $o->order_id,
@@ -331,7 +333,8 @@ try {
                 'wait_min'       => $waitMin,
                 'is_late_booking' => ($waitMin !== null && $waitMin > 20) ? 1 : 0,
                 'is_delivered'   => $deliveredTs ? 1 : 0,
-                'is_unbooked'    => (!$takenTs && !$deliveredTs && !in_array((int) $o->order_status_id, array(6, 7), true)) ? 1 : 0,
+                'is_confirmed'   => $isConfirmed,
+                'is_unbooked'    => (!$takenTs && !$deliveredTs && $isConfirmed && !in_array($statusId, array(6, 7), true)) ? 1 : 0,
                 'items'          => $items,
                 'items_total'    => round($total, 2),
             );

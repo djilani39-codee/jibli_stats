@@ -225,6 +225,8 @@ class StatsController extends Controller
                     }
 
                     $custKey = $phoneKey($o->customer_phone);
+                    $sid = (int) $o->order_status_id;
+                    $isConfirmed = in_array($sid, [2, 3, 4, 5], true) ? 1 : 0;
 
                     return [
                         'order_id'      => $o->order_id,
@@ -247,7 +249,8 @@ class StatsController extends Controller
                         'wait_min'      => $waitMin,
                         'is_late_booking' => $waitMin > 20 ? 1 : 0,
                         'is_delivered'  => $delivered ? 1 : 0,
-                        'is_unbooked'   => (!$taken && !$delivered && !in_array((int) $o->order_status_id, [6, 7], true)) ? 1 : 0,
+                        'is_confirmed'  => $isConfirmed,
+                        'is_unbooked'   => (!$taken && !$delivered && $isConfirmed && !in_array($sid, [6, 7], true)) ? 1 : 0,
                         'order_date'    => $created->format('Y-m-d'),
                         'items'         => $items,
                         'items_total'   => round($itemsTotal, 2),

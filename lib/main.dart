@@ -749,11 +749,21 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
       }
     }
 
+    bool isUnconfirmed(dynamic o) {
+      final sid = int.tryParse('${o['status_id']}') ?? 0;
+      if (sid == 6 || sid == 7) return false;
+      return sid == 1 || sid == 8;
+    }
+
     bool isUnbooked(dynamic o) {
       final taken = o['taken_at']?.toString();
       final sid = int.tryParse('${o['status_id']}') ?? 0;
       final delivered = '${o['is_delivered']}' == '1';
-      return (taken == null || taken.isEmpty) && !delivered && sid != 6 && sid != 7;
+      return (taken == null || taken.isEmpty) &&
+          !delivered &&
+          sid != 6 &&
+          sid != 7 &&
+          !isUnconfirmed(o);
     }
 
     int delayOf(dynamic o) => int.tryParse('${o['delay_min']}') ?? 0;
@@ -761,6 +771,7 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
 
     bool isLateBooked(dynamic o) =>
         !isUnbooked(o) &&
+        !isUnconfirmed(o) &&
         ('${o['is_late_booking']}' == '1' || waitOf(o) > 20);
 
     bool isBlacklisted(dynamic o) {
@@ -776,8 +787,12 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
     if (_onlyUnbooked) {
       displayOrders = List.from(unbookedList);
     } else {
-      // غير المحجوزة أولاً (الأقدم انتظاراً) ثم متأخرة الحجز ثم الباقي بالأحدث
+      // لم تُؤكد أولاً، ثم لم تُحجز، ثم متأخرة الحجز، ثم الباقي بالأحدث
       displayOrders.sort((a, b) {
+        final ca = isUnconfirmed(a);
+        final cb = isUnconfirmed(b);
+        if (ca != cb) return ca ? -1 : 1;
+        if (ca && cb) return delayOf(b) - delayOf(a);
         final ua = isUnbooked(a);
         final ub = isUnbooked(b);
         if (ua != ub) return ua ? -1 : 1;
@@ -793,6 +808,7 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
 
     final lateBookedCount = orders.where(isLateBooked).length;
     final blackCount = orders.where(isBlacklisted).length;
+    final unconfirmedCount = orders.where(isUnconfirmed).length;
 
     const double wId = 52;
     const double wMarket = 105;
@@ -903,6 +919,8 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
               _legendChip("${lateCount} فوق 45د", const Color(0xFFC62828), const Color(0xFFFFEBEE)),
               if (avgConfirm != null)
                 _legendChip("متوسط التأكيد ${avgConfirm.toStringAsFixed(0)}د", const Color(0xFF1565C0), const Color(0xFFE3F2FD)),
+              if (unconfirmedCount > 0)
+                _legendChip("🟣 لم تُؤكد $unconfirmedCount", const Color(0xFF6A1B9A), const Color(0xFFF3E5F5)),
               if (lateBookedCount > 0)
                 _legendChip("⏱ تأخر الحجز $lateBookedCount", const Color(0xFFBF360C), const Color(0xFFFFE0B2)),
               if (blackCount > 0)
@@ -956,15 +974,26 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
                       final int sid = int.tryParse('${o['status_id']}') ?? 0;
                       final bool cancelled = sid == 6 || sid == 7;
                       final bool unbooked = isUnbooked(o);
+                      final bool unconfirmed = isUnconfirmed(o);
                       final bool lateB = isLateBooked(o);
                       final bool black = isBlacklisted(o);
                       final int shownMin = lateB ? waitOf(o) : m;
                       final Color rowBg = cancelled
                           ? const Color(0xFFF5F5F5)
-                          : (unbooked ? _delayBg(m) : (lateB ? const Color(0xFFFFF3E0) : _delayBg(m)));
+                          : (unconfirmed
+                              ? const Color(0xFFF3E5F5)
+                              : (unbooked
+                                  ? _delayBg(m)
+                                  : (lateB
+                                      ? const Color(0xFFFFF3E0)
+                                      : _delayBg(m))));
                       final Color rowFg = cancelled
                           ? Colors.grey.shade600
-                          : (lateB ? const Color(0xFFBF360C) : _delayFg(m));
+                          : (unconfirmed
+                              ? const Color(0xFF6A1B9A)
+                              : (lateB
+                                  ? const Color(0xFFBF360C)
+                                  : _delayFg(m)));
                       return AnimatedBuilder(
                         animation: _pulse,
                         builder: (_, __) {
@@ -1019,15 +1048,20 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
                                           o['customer_name']?.toString() ?? 'الزبون')
                                       : null,
                                 ),
-                                unbooked
-                                    ? cell("⚠ لم يُحجز", wDriver, bold: true, align: TextAlign.center, color: const Color(0xFFB71C1C))
-                                    : cell(
-                                        o['driver_name']?.toString() ?? '—',
-                                        wDriver,
-                                        align: TextAlign.right,
-                                        color: cancelled ? Colors.grey.shade600 : const Color(0xFF2E7D32),
-                                        onTap: () => _callNumber(o['driver_phone']?.toString(), o['driver_name']?.toString() ?? 'السائق'),
-                                      ),
+                                unconfirmed
+                                    ? cell("⏳ لم يُؤكد", wDriver,
+                                        bold: true,
+                                        align: TextAlign.center,
+                                        color: const Color(0xFF6A1B9A))
+                                    : unbooked
+                                        ? cell("⚠ لم يُحجز", wDriver, bold: true, align: TextAlign.center, color: const Color(0xFFB71C1C))
+                                        : cell(
+                                            o['driver_name']?.toString() ?? '—',
+                                            wDriver,
+                                            align: TextAlign.right,
+                                            color: cancelled ? Colors.grey.shade600 : const Color(0xFF2E7D32),
+                                            onTap: () => _callNumber(o['driver_phone']?.toString(), o['driver_name']?.toString() ?? 'السائق'),
+                                          ),
                                 cell(o['ordered_at']?.toString() ?? '-', wTime, color: cancelled ? Colors.grey.shade600 : (unbooked ? const Color(0xFFB71C1C) : null), bold: unbooked),
                                 cell(o['confirmed_at']?.toString() ?? '—', wTime, color: cancelled ? Colors.grey.shade600 : null),
                                 cell(
@@ -1043,13 +1077,15 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
                                 cell(
                                   cancelled
                                       ? "ملغى"
-                                      : (unbooked
+                                      : (unconfirmed
                                           ? "⏳ $m د"
-                                          : (lateB
-                                              ? "⏱ $shownMin د"
-                                              : (delivered
-                                                  ? "$m د"
-                                                  : "$m د ⏳"))),
+                                          : (unbooked
+                                              ? "⏳ $m د"
+                                              : (lateB
+                                                  ? "⏱ $shownMin د"
+                                                  : (delivered
+                                                      ? "$m د"
+                                                      : "$m د ⏳")))),
                                   wDelay,
                                   bold: true,
                                   color: unbooked
@@ -1066,7 +1102,7 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
                     Align(
                       alignment: Alignment.centerRight,
                       child: Text(
-                        "⏳ = لم يُوصَّل بعد (المدة محسوبة حتى الآن)\n⏱ = وقت مجمّد: تأخر الحجز (انتظار أكثر من 20 د قبل أن يحجزه الموزع)\n🚫 = زبون في القائمة السوداء (اضغط الاسم للاتصال به)\nاضغط رقم الطلب لإرساله للمطعم عبر واتساب",
+                        "⏳ = لم يُوصَّل بعد (المدة محسوبة حتى الآن)\n🟣 = طلب لم يُؤكد (بانتظار موافقة المطعم)   🔴 = مؤكد ولم يحجزه موزع\n⏱ = وقت مجمّد: تأخر الحجز (انتظار أكثر من 20 د قبل أن يحجزه الموزع)\n🚫 = زبون في القائمة السوداء (اضغط الاسم للاتصال به)\nاضغط رقم الطلب لإرساله للمطعم عبر واتساب",
                         textAlign: TextAlign.right,
                         style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey),
                       ),
