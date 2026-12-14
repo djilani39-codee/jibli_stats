@@ -347,7 +347,9 @@ try {
 
     if ($action === 'blacklist_list' || $action === 'blacklist_add' || $action === 'blacklist_remove') {
 
-        if (!jc_is_admin($userId)) {
+        // list + add: any logged-in confirmer / admin
+        // remove: admin only (avoid accidental deletion of a bad customer)
+        if ($action === 'blacklist_remove' && !jc_is_admin($userId)) {
             jc_json(false, array('message' => 'not_allowed'), 403);
         }
 
