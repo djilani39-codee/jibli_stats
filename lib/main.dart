@@ -787,7 +787,7 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
     if (_onlyUnbooked) {
       displayOrders = List.from(unbookedList);
     } else {
-      // لم تُؤكد أولاً، ثم لم تُحجز، ثم متأخرة الحجز، ثم الباقي بالأحدث
+      // لم تُؤكد أولاً، ثم لم تُحجز، ثم الباقي بالأحدث
       displayOrders.sort((a, b) {
         final ca = isUnconfirmed(a);
         final cb = isUnconfirmed(b);
@@ -797,10 +797,6 @@ class _JibliDashboardState extends State<JibliDashboard> with SingleTickerProvid
         final ub = isUnbooked(b);
         if (ua != ub) return ua ? -1 : 1;
         if (ua && ub) return delayOf(b) - delayOf(a);
-        final la = isLateBooked(a);
-        final lb = isLateBooked(b);
-        if (la != lb) return la ? -1 : 1;
-        if (la && lb) return waitOf(b) - waitOf(a);
         return (int.tryParse('${b['order_id']}') ?? 0) -
             (int.tryParse('${a['order_id']}') ?? 0);
       });
